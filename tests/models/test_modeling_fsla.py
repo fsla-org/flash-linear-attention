@@ -15,19 +15,21 @@ from fla.models import FSLAConfig, FSLAForCausalLM  # noqa: E402
 
 
 def test_the_hf_model_is_built_from_the_config_and_the_config_round_trips():
-    config = FSLAConfig(levels=encode([fsla.IndependentRouting(width=8, read=fsla.softmax(), write=fsla.softmax()),
-                                       fsla.TiedRouting(width=8, op=fsla.entmax(1.5))]), d_v=64, num_heads=2,
-                        hidden_size=128, num_hidden_layers=2, vocab_size=100, fuse_cross_entropy=False,
-                        fuse_norm=False, fuse_swiglu=False)
+    routing = fsla.Routing(topology=(8, 8), write=(fsla.softmax(), fsla.entmax(1.5)),
+                           read=((fsla.softmax(), fsla.tied()),))
+    config = FSLAConfig(routing=encode(routing), d_v=64, num_heads=2, hidden_size=128, num_hidden_layers=2,
+                        vocab_size=100, fuse_cross_entropy=False, fuse_norm=False, fuse_swiglu=False)
     model = FSLAForCausalLM(config)
     assert [type(block.attn.layer) for block in model.model.layers] == [fsla.FSLA, fsla.FSLA]
-    assert FSLAConfig.from_dict(config.to_dict()).levels == config.levels
+    assert [block.attn.routing for block in model.model.layers] == [routing, routing]
+    assert FSLAConfig.from_dict(config.to_dict()).routing == config.routing
 
 
 def test_the_model_saves_and_loads_through_the_auto_classes(tmp_path):
     from transformers import AutoModelForCausalLM
 
-    config = FSLAConfig(levels=encode([fsla.UnionRouting(width=8)]), d_v=64, num_heads=2, hidden_size=128, num_hidden_layers=1,
+    routing = fsla.Routing(topology=(8,), write=(fsla.entmax(1.5),), read=((fsla.tied(),),))
+    config = FSLAConfig(routing=encode(routing), d_v=64, num_heads=2, hidden_size=128, num_hidden_layers=1,
                         vocab_size=100, fuse_cross_entropy=False, fuse_norm=False, fuse_swiglu=False)
     model = FSLAForCausalLM(config)
     model.save_pretrained(tmp_path)

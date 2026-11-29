@@ -5,7 +5,7 @@
 # For a list of all contributors, visit:
 #   https://github.com/fla-org/flash-linear-attention/graphs/contributors
 
-"""fla's FSLA is a thin wrapper: it builds fsla's own layer from fsla's own objects (or their JSON) and passes every
+"""fla's FSLA is a thin wrapper: it builds fsla's own layer from fsla's own declaration (or its JSON) and passes every
 call through."""
 import json
 
@@ -15,50 +15,60 @@ import torch
 fsla = pytest.importorskip("fsla")
 
 from fla.layers import fsla as fsla_layer  # noqa: E402
-from fla.layers.fsla import FSLA, decode, encode  # noqa: E402
+from fla.layers.fsla import DEFAULT_ROUTING, FSLA, decode, encode  # noqa: E402
 
-LEVELS = [fsla.IndependentRouting(width=8, read=fsla.softmax(), write=fsla.entmax(1.5)),
-          fsla.UnionRouting(width=8, alpha=1.5)]
+ROUTING = fsla.Routing(topology=(8, 8), write=(fsla.entmax(1.5), fsla.softmax()), read=((fsla.softmax(), fsla.tied()),),
+                       bias=True)
 
 
-def _built(levels, decay):
+def _built(routing):
     torch.manual_seed(0)
-    wrapped = FSLA(hidden_size=128, num_heads=2, levels=levels, d_v=64, decay=decay, layer_idx=0)
+    wrapped = FSLA(hidden_size=128, num_heads=2, routing=routing, d_v=64, layer_idx=0)
     return wrapped, dict(wrapped.layer.named_parameters())
 
 
 def test_the_wrapper_holds_exactly_fslas_layer_built_from_the_same_objects():
-    wrapped, params = _built(LEVELS, {"type": "LearnedDecay", "target_leaf_rate": 2 ** -8})
+    wrapped, params = _built(ROUTING)
     torch.manual_seed(0)
-    routes = fsla.RouteProducer(LEVELS, hidden_size=128, num_heads=2)
-    reference = fsla.FSLA(routes, d_v=64, layer_idx=0,
-                          decay=fsla.LearnedDecay(2 ** -8, widths=routes.topology.widths, num_heads=2))
+    reference = fsla.FSLA(ROUTING, hidden_size=128, num_heads=2, d_v=64, layer_idx=0)
     expected = dict(reference.named_parameters())
-    assert type(wrapped.layer) is fsla.FSLA
+    assert type(wrapped.layer) is fsla.FSLA and wrapped.routing == ROUTING
     assert sorted(params) == sorted(expected)
     assert all(torch.equal(params[name], expected[name]) for name in params)
     assert wrapped.get_stats() == reference.get_stats()
 
 
-def test_every_fsla_level_type_survives_json():
-    levels = [fsla.IndependentRouting(width=8, read=fsla.softmax(), write=fsla.entmax(2.0)),
-              fsla.TiedRouting(width=16, op=fsla.entmax(1.5)), fsla.TiedRouting(width=4, op=fsla.softmax()),
-              fsla.UnionRouting(width=8, alpha=1.5)]
-    blob = json.loads(json.dumps(encode(levels)))
-    assert blob[1] == {"type": "TiedRouting", "width": 16, "op": {"type": "EntmaxActivation", "alpha": 1.5}}
-    assert decode(blob) == levels
+@pytest.mark.parametrize("routing", [
+    ROUTING,
+    fsla.Routing(topology=(16,), write=(fsla.softmax(),), read=((fsla.softmax(),),)),
+    fsla.Routing(topology=(4, 16), write=(fsla.entmax(2.0), fsla.entmax(1.5)), read=((fsla.tied(), fsla.softmax()),),
+                 gain=False),
+    fsla.Routing(topology=(8, 8), write=(fsla.softmax(), fsla.entmax(1.5)),
+                 read=((fsla.tied(), fsla.entmax(1.5)), (fsla.softmax(), fsla.softmax())), gain_bias_init=0.5),
+])
+def test_every_routing_survives_json(routing):
+    assert decode(json.loads(json.dumps(encode(routing)))) == routing
+
+
+def test_a_routing_is_written_as_its_declaration():
+    assert encode(ROUTING) == {
+        "type": "Routing", "topology": [8, 8],
+        "write": [{"type": "EntmaxActivation", "alpha": 1.5}, {"type": "SoftmaxActivation"}],
+        "read": [[{"type": "SoftmaxActivation"}, {"type": "tied"}]],
+        "gain": True, "gain_bias_init": None, "bias": True}
+    assert decode(DEFAULT_ROUTING) == fsla.Routing(topology=(16,), write=(fsla.softmax(),), read=((fsla.softmax(),),))
 
 
 def test_objects_and_their_json_build_the_same_layer():
-    _, from_objects = _built(LEVELS, None)
-    _, from_json = _built(json.loads(json.dumps(encode(LEVELS))), None)
+    _, from_objects = _built(ROUTING)
+    _, from_json = _built(json.loads(json.dumps(encode(ROUTING))))
     assert all(torch.equal(from_objects[name], from_json[name]) for name in from_objects)
 
 
-def test_a_decay_source_takes_its_widths_and_heads_from_the_levels():
-    wrapped, _ = _built(LEVELS, {"type": "ConstantDecay", "target_leaf_rate": 2 ** -6})
-    assert type(wrapped.layer.decay) is fsla.ConstantDecay
-    assert wrapped.layer.decay.widths == (8, 8) and wrapped.layer.decay.num_heads == 2
+def test_the_layer_takes_no_decay():
+    with pytest.raises(TypeError, match="decay"):
+        FSLA(hidden_size=128, num_heads=2, routing=ROUTING, decay={"type": "LearnedDecay"})
+    assert FSLA(hidden_size=128, num_heads=2, routing=ROUTING).layer.decay is None
 
 
 def test_a_name_fsla_does_not_export_is_refused():
@@ -67,17 +77,17 @@ def test_a_name_fsla_does_not_export_is_refused():
 
 
 def test_what_fsla_refuses_it_refuses_with_fslas_own_error():
-    with pytest.raises(TypeError):
-        decode({"type": "IndependentRouting", "width": 8, "read": {"type": "SoftmaxActivation"},
-                "write": {"type": "SoftmaxActivation"}, "tied": True})
+    with pytest.raises(ValueError, match="depth"):
+        decode({"type": "Routing", "topology": [8], "write": [{"type": "SoftmaxActivation"}],
+                "read": [[{"type": "SoftmaxActivation"}, {"type": "SoftmaxActivation"}]]})
 
 
 def test_what_fsla_refuses_the_wrapper_refuses_with_fslas_own_error():
-    layer = FSLA(hidden_size=128, num_heads=2, levels=LEVELS[:1], layer_idx=0).eval()
+    layer = FSLA(hidden_size=128, num_heads=2, routing=ROUTING, layer_idx=0).eval()
     with pytest.raises(Exception) as through_wrapper:
-        layer(torch.randn(1, 4, 128))
+        layer(torch.randn(1, 4, 128), cu_seqlens=torch.tensor([0, 4]))
     with pytest.raises(Exception) as direct:
-        layer.layer(torch.randn(1, 4, 128))
+        layer.layer(torch.randn(1, 4, 128), cu_seqlens=torch.tensor([0, 4]))
     assert type(through_wrapper.value) is type(direct.value)
     assert str(through_wrapper.value) == str(direct.value)
 
@@ -85,4 +95,4 @@ def test_what_fsla_refuses_the_wrapper_refuses_with_fslas_own_error():
 def test_without_fsla_the_layer_refuses_at_construction(monkeypatch):
     monkeypatch.setattr(fsla_layer, "fsla", None)
     with pytest.raises(ImportError, match="fsla"):
-        FSLA(hidden_size=128, num_heads=2, levels=LEVELS[:1])
+        FSLA(hidden_size=128, num_heads=2, routing=DEFAULT_ROUTING)

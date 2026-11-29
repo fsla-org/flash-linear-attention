@@ -10,10 +10,11 @@
 ``fsla`` owns the model -- the route producer, the recurrence, the op and its envelope.
 This file adds exactly what FLA's mixer contract needs and nothing that computes FSLA:
 
-1. construction from ``fsla``'s own objects: the routing levels are ``fsla``'s level types
-   and the decay is one of its decay sources, each also accepted as its JSON (:func:`encode` /
-   :func:`decode`: the ``fsla`` class by name and its own fields), so an HF config carries
-   exactly ``fsla``'s vocabulary and nothing translates it;
+1. construction from ``fsla``'s own declaration: the routing is a ``fsla.Routing`` (its topology, write and read
+   activations, write gain and projection bias), also accepted as its JSON (:func:`encode` / :func:`decode`: the
+   ``fsla`` name and its own constructor arguments), so an HF config carries exactly ``fsla``'s vocabulary and nothing
+   translates it. The layer takes what ``fsla``'s v1 layer takes -- the routing, ``hidden_size``, ``num_heads``, ``d_v``
+   and ``layer_idx`` -- and no decay;
 2. FLA's call convention: ``forward(hidden_states, attention_mask, past_key_values,
    use_cache, ...)`` returning ``(o, None, past_key_values)``, the layer's continuation
    carried in the cache's ``recurrent_state``;
@@ -29,7 +30,6 @@ rebuilt. There is no second implementation to fall back on.
 from __future__ import annotations
 
 import dataclasses
-import inspect
 from typing import TYPE_CHECKING, Any
 
 import torch
@@ -54,11 +54,22 @@ def _require_fsla() -> None:
 
 
 def encode(value: Any) -> Any:
-    """A ``fsla`` routing value as JSON: ``{"type": <its fsla class>, **its constructor fields}``, recursively.
+    """A ``fsla`` routing value as JSON: ``{"type": <its fsla name>, **its constructor arguments}``, recursively.
 
-    Plain values and lists pass through. A decay source is written the same way by hand (its class and its own
-    arguments), since its ``widths`` and ``num_heads`` are derived from the levels when it is built.
+    A ``fsla.Routing`` is written as its declaration -- ``topology`` (the widths), ``write``, ``read``, ``gain``,
+    ``gain_bias_init`` and ``bias`` -- since its activations are constructor arguments it keeps on its topology, not
+    as fields; the tied marker is written as its constructor, ``{"type": "tied"}``. Plain values pass through, and
+    tuples and lists are JSON arrays.
     """
+    if fsla is not None and isinstance(value, fsla.Routing):
+        if value.gain_config is not None:
+            raise ValueError("a Routing's gain_config is fsla's research surface and has no JSON; declare `gain` instead")
+        topology = value.topology
+        return {"type": "Routing", "topology": list(topology.widths), "write": encode(topology.write),
+                "read": encode(topology.read), "gain": value.gain, "gain_bias_init": value.gain_bias_init,
+                "bias": value.bias}
+    if fsla is not None and isinstance(value, type(fsla.tied())):
+        return {"type": "tied"}
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {"type": type(value).__name__,
                 **{f.name: encode(getattr(value, f.name)) for f in dataclasses.fields(value) if f.init}}
@@ -67,37 +78,35 @@ def encode(value: Any) -> Any:
     return value
 
 
-def decode(blob: Any, **derived: Any) -> Any:
-    """The ``fsla`` object a JSON blob names: ``fsla.<type>`` built from its decoded fields, plus whichever of the
-    ``derived`` arguments its constructor takes. ``fsla`` objects, plain values and lists pass through."""
+def decode(blob: Any) -> Any:
+    """The ``fsla`` object a JSON blob names: the ``fsla`` export ``<type>`` called with its decoded arguments. A JSON
+    array is a tuple, as ``fsla``'s declarations take them; ``fsla`` objects and plain values pass through."""
     if isinstance(blob, (list, tuple)):
-        return [decode(item) for item in blob]
+        return tuple(decode(item) for item in blob)
     if not isinstance(blob, dict) or "type" not in blob:
         return blob
     _require_fsla()
     name = blob["type"]
     if name not in fsla.__all__:
-        raise ValueError(f"{name!r} is not a type the fsla package exports")
-    cls = getattr(fsla, name)
-    arguments = {key: decode(value) for key, value in blob.items() if key != "type"}
-    accepted = inspect.signature(cls).parameters
-    arguments.update({key: value for key, value in derived.items() if key in accepted and key not in arguments})
-    return cls(**arguments)
+        raise ValueError(f"{name!r} is not a name the fsla package exports")
+    maker = getattr(fsla, name)
+    return maker(**{key: decode(value) for key, value in blob.items() if key != "type"})
+
+
+#: the default routing: one dense level of 16 digits, softmax on both sides
+DEFAULT_ROUTING = {"type": "Routing", "topology": [16], "write": [{"type": "SoftmaxActivation"}],
+                   "read": [[{"type": "SoftmaxActivation"}]]}
 
 
 class FSLA(nn.Module):
-    """Routed linear attention as an FLA mixer, over ``fsla.FSLA`` built from ``fsla.RouteProducer``.
+    """Routed linear attention as an FLA mixer, over ``fsla.FSLA`` built from a ``fsla.Routing``.
 
     Args:
-        hidden_size: model width (``fsla.RouteProducer``'s ``hidden_size``).
-        num_heads: heads (``fsla.RouteProducer``'s ``num_heads``).
-        levels: the routing levels, outermost first: ``fsla.IndependentRouting`` / ``fsla.TiedRouting`` /
-            ``fsla.UnionRouting``, or their JSON.
+        hidden_size: model width (``fsla.FSLA``'s ``hidden_size``).
+        num_heads: the write heads (``fsla.FSLA``'s ``num_heads``); each is read by the routing's read heads.
+        routing: the declared routing, ``fsla.Routing(topology=..., write=..., read=..., gain=..., gain_bias_init=...,
+            bias=...)``, or its JSON (:func:`encode`).
         d_v: per-head value width (``fsla.FSLA``'s ``d_v``).
-        decay: ``None``, a ``fsla`` decay source, or its JSON (``{"type": "LearnedDecay", "target_leaf_rate": ...}``);
-            its ``widths`` and ``num_heads`` come from the levels.
-        bias: bias on the route projection (``fsla.RouteProducer``'s ``bias``).
-        gain_bias_init: the side gain's bias initialization (``fsla.RouteProducer``'s ``gain_bias_init``).
         layer_idx: this layer's index in the cache.
     """
 
@@ -105,28 +114,21 @@ class FSLA(nn.Module):
         self,
         hidden_size: int = 1024,
         num_heads: int = 8,
-        levels: list | tuple = ({"type": "IndependentRouting", "width": 16, "read": {"type": "SoftmaxActivation"},
-                                 "write": {"type": "SoftmaxActivation"}},),
+        routing: Any = DEFAULT_ROUTING,
         d_v: int = 64,
-        decay: Any = None,
-        bias: bool = False,
-        gain_bias_init: float | None = None,
         layer_idx: int | None = None,
     ) -> None:
         super().__init__()
         _require_fsla()
-        routes = fsla.RouteProducer(decode(list(levels)), hidden_size=hidden_size, num_heads=num_heads, bias=bias,
-                                    gain_bias_init=gain_bias_init)
-        decay = decode(decay, widths=routes.topology.widths, num_heads=num_heads)
-        self.layer = fsla.FSLA(routes, d_v=d_v, decay=decay, layer_idx=layer_idx)
+        self.layer = fsla.FSLA(decode(routing), hidden_size=hidden_size, num_heads=num_heads, d_v=d_v, layer_idx=layer_idx)
         self.hidden_size = hidden_size
         self.num_heads = num_heads
         self.d_v = d_v
         self.layer_idx = layer_idx
 
     @property
-    def routes(self):
-        return self.layer.routes
+    def routing(self):
+        return self.layer.routing
 
     @property
     def topology(self):
@@ -147,7 +149,8 @@ class FSLA(nn.Module):
         if cached is not None and cached["recurrent_state"] is not None:
             continuation = fsla.LayerContinuation(state=cached["recurrent_state"])
         else:
-            continuation = fsla.LayerContinuation(state=fsla.state()) if use_cache else None
+            continuation = (fsla.LayerContinuation(state=self.layer.new_state(hidden_states.shape[0], hidden_states.device))
+                            if use_cache else None)
         o, continuation = self.layer(hidden_states, attention_mask, continuation, **kwargs)
         if use_cache:
             update_layer_cache(self, past_key_values, recurrent_state=continuation.state,
@@ -161,4 +164,4 @@ class FSLA(nn.Module):
         return self.layer.state_size(sequence_length)
 
 
-__all__ = ["FSLA", "decode", "encode"]
+__all__ = ["DEFAULT_ROUTING", "FSLA", "decode", "encode"]

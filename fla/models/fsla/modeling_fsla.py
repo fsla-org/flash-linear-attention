@@ -45,8 +45,7 @@ class FSLABlock(GradientCheckpointingLayer):
         self.layer_idx = layer_idx
 
         self.attn_norm = (RMSNorm if config.fuse_norm else nn.RMSNorm)(config.hidden_size, eps=config.norm_eps)
-        self.attn = FSLA(hidden_size=config.hidden_size, num_heads=config.num_heads, levels=config.levels, d_v=config.d_v,
-                         decay=config.decay, bias=config.bias, gain_bias_init=config.gain_bias_init,
+        self.attn = FSLA(hidden_size=config.hidden_size, num_heads=config.num_heads, routing=config.routing, d_v=config.d_v,
                          layer_idx=layer_idx)
         self.mlp_norm = (RMSNorm if config.fuse_norm else nn.RMSNorm)(config.hidden_size, eps=config.norm_eps)
         self.mlp = GatedMLP(

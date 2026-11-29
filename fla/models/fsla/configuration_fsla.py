@@ -7,9 +7,13 @@
 
 """FSLAConfig -- HF config for the FSLA causal LM. Mirrors GLAConfig (same backbone, MLP, norm and fuse
 fields); the sequence mixer is `fla.layers.FSLA`, described by its construction arguments, which are fsla's own:
-the routing `levels` and the `decay` as the JSON of fsla's objects (`fla.layers.fsla.encode`), `d_v`, `num_heads`,
-`bias` and `gain_bias_init`."""
+the `routing` (a `fsla.Routing`: topology, activations, write gain, projection bias) as the JSON of fsla's objects
+(`fla.layers.fsla.encode`), `d_v` and `num_heads`."""
+import copy
+
 from transformers.configuration_utils import PretrainedConfig
+
+from fla.layers.fsla import DEFAULT_ROUTING
 
 
 class FSLAConfig(PretrainedConfig):
@@ -20,12 +24,9 @@ class FSLAConfig(PretrainedConfig):
     def __init__(
         self,
         # --- FSLA mixer (fla.layers.FSLA's arguments) ---
-        levels: list | None = None,                          # fsla level types as JSON, outermost first
+        routing: dict | None = None,                         # a fsla.Routing as JSON
         d_v: int = 64,
         num_heads: int = 8,
-        decay: dict | None = None,                           # None or a fsla decay source as JSON
-        bias: bool = False,
-        gain_bias_init: float | None = None,
         # --- backbone (mirrors GLAConfig) ---
         hidden_size: int = 1024,
         num_hidden_layers: int = 24,
@@ -49,14 +50,9 @@ class FSLAConfig(PretrainedConfig):
         vocab_size: int = 32000,
         **kwargs,
     ):
-        self.levels = levels if levels is not None else [
-            {"type": "IndependentRouting", "width": 16, "read": {"type": "SoftmaxActivation"},
-             "write": {"type": "SoftmaxActivation"}}]
+        self.routing = routing if routing is not None else copy.deepcopy(DEFAULT_ROUTING)
         self.d_v = d_v
         self.num_heads = num_heads
-        self.decay = decay
-        self.bias = bias
-        self.gain_bias_init = gain_bias_init
 
         self.hidden_size = hidden_size
         self.num_hidden_layers = num_hidden_layers
