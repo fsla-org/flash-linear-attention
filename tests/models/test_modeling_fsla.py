@@ -15,8 +15,8 @@ from fla.models import FSLAConfig, FSLAForCausalLM  # noqa: E402
 
 
 def test_the_hf_model_is_built_from_the_config_and_the_config_round_trips():
-    routing = fsla.Routing(topology=(8, 8), write=(fsla.softmax(), fsla.entmax(1.5)),
-                           read=((fsla.softmax(), fsla.tied()),))
+    routing = fsla.Routing(topology=(8, 8), write=fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),
+                           read=(fsla.RoutingTerm((fsla.softmax(), fsla.tied())),))
     config = FSLAConfig(routing=encode(routing), d_v=64, num_heads=2, hidden_size=128, num_hidden_layers=2,
                         vocab_size=100, fuse_cross_entropy=False, fuse_norm=False, fuse_swiglu=False)
     model = FSLAForCausalLM(config)
@@ -28,7 +28,8 @@ def test_the_hf_model_is_built_from_the_config_and_the_config_round_trips():
 def test_the_model_saves_and_loads_through_the_auto_classes(tmp_path):
     from transformers import AutoModelForCausalLM
 
-    routing = fsla.Routing(topology=(8,), write=(fsla.entmax(1.5),), read=((fsla.tied(),),))
+    routing = fsla.Routing(topology=(8,), write=fsla.RoutingTerm((fsla.entmax(1.5),)),
+                           read=(fsla.RoutingTerm((fsla.tied(),)),))
     config = FSLAConfig(routing=encode(routing), d_v=64, num_heads=2, hidden_size=128, num_hidden_layers=1,
                         vocab_size=100, fuse_cross_entropy=False, fuse_norm=False, fuse_swiglu=False)
     model = FSLAForCausalLM(config)

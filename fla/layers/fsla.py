@@ -10,10 +10,10 @@
 ``fsla`` owns the model -- the route producer, the recurrence, the op and its envelope.
 This file adds exactly what FLA's mixer contract needs and nothing that computes FSLA:
 
-1. construction from ``fsla``'s own declaration: the routing is a ``fsla.Routing`` (its topology, write and read
-   activations, write gain and projection bias), also accepted as its JSON (:func:`encode` / :func:`decode`: the
-   ``fsla`` name and its own constructor arguments), so an HF config carries exactly ``fsla``'s vocabulary and nothing
-   translates it. The layer takes what ``fsla``'s v1 layer takes -- the routing, ``hidden_size``, ``num_heads``, ``d_v``
+1. construction from ``fsla``'s own declaration: the routing is a ``fsla.Routing`` (its topology, its write term and
+   read terms -- each a product of activations with its own gain -- and projection bias), also accepted as its JSON
+   (:func:`encode` / :func:`decode`: the ``fsla`` name and its own constructor arguments), so an HF config carries
+   exactly ``fsla``'s vocabulary and nothing translates it. The layer takes what ``fsla``'s v1 layer takes -- the routing, ``hidden_size``, ``num_heads``, ``d_v``
    and ``layer_idx`` -- and no decay;
 2. FLA's call convention: ``forward(hidden_states, attention_mask, past_key_values,
    use_cache, ...)`` returning ``(o, None, past_key_values)``, the layer's continuation
@@ -56,18 +56,15 @@ def _require_fsla() -> None:
 def encode(value: Any) -> Any:
     """A ``fsla`` routing value as JSON: ``{"type": <its fsla name>, **its constructor arguments}``, recursively.
 
-    A ``fsla.Routing`` is written as its declaration -- ``topology`` (the widths), ``write``, ``read``, ``gain``,
-    ``gain_bias_init`` and ``bias`` -- since its activations are constructor arguments it keeps on its topology, not
-    as fields; the tied marker is written as its constructor, ``{"type": "tied"}``. Plain values pass through, and
-    tuples and lists are JSON arrays.
+    A ``fsla.Routing`` is written as its declaration -- ``topology`` (the widths), ``write`` (a ``RoutingTerm``), ``read``
+    (its ``RoutingTerm`` list), ``gain_bias_init`` and ``bias`` -- since its topology is derived from them, not a field
+    to write back. A ``RoutingTerm`` is its ``levels`` and its resolved ``gain`` (``True`` or ``False``, never ``None``),
+    so decoding it is exact. The tied marker is written as its constructor, ``{"type": "tied"}``. Plain values pass
+    through, and tuples and lists are JSON arrays.
     """
     if fsla is not None and isinstance(value, fsla.Routing):
-        if value.gain_config is not None:
-            raise ValueError("a Routing's gain_config is fsla's research surface and has no JSON; declare `gain` instead")
-        topology = value.topology
-        return {"type": "Routing", "topology": list(topology.widths), "write": encode(topology.write),
-                "read": encode(topology.read), "gain": value.gain, "gain_bias_init": value.gain_bias_init,
-                "bias": value.bias}
+        return {"type": "Routing", "topology": list(value.topology.widths), "write": encode(value.write),
+                "read": encode(value.read), "gain_bias_init": value.gain_bias_init, "bias": value.bias}
     if fsla is not None and isinstance(value, type(fsla.tied())):
         return {"type": "tied"}
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
@@ -94,8 +91,9 @@ def decode(blob: Any) -> Any:
 
 
 #: the default routing: one dense level of 16 digits, softmax on both sides
-DEFAULT_ROUTING = {"type": "Routing", "topology": [16], "write": [{"type": "SoftmaxActivation"}],
-                   "read": [[{"type": "SoftmaxActivation"}]]}
+DEFAULT_ROUTING = {"type": "Routing", "topology": [16],
+                   "write": {"type": "RoutingTerm", "levels": [{"type": "SoftmaxActivation"}]},
+                   "read": [{"type": "RoutingTerm", "levels": [{"type": "SoftmaxActivation"}]}]}
 
 
 class FSLA(nn.Module):
@@ -104,8 +102,8 @@ class FSLA(nn.Module):
     Args:
         hidden_size: model width (``fsla.FSLA``'s ``hidden_size``).
         num_heads: the write heads (``fsla.FSLA``'s ``num_heads``); each is read by the routing's read heads.
-        routing: the declared routing, ``fsla.Routing(topology=..., write=..., read=..., gain=..., gain_bias_init=...,
-            bias=...)``, or its JSON (:func:`encode`).
+        routing: the declared routing, ``fsla.Routing(topology=..., write=fsla.RoutingTerm(...), read=(fsla.RoutingTerm(...), ...),
+            gain_bias_init=..., bias=...)``, or its JSON (:func:`encode`).
         d_v: per-head value width (``fsla.FSLA``'s ``d_v``).
         layer_idx: this layer's index in the cache.
     """

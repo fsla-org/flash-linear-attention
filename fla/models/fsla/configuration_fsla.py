@@ -7,7 +7,7 @@
 
 """FSLAConfig -- HF config for the FSLA causal LM. Mirrors GLAConfig (same backbone, MLP, norm and fuse
 fields); the sequence mixer is `fla.layers.FSLA`, described by its construction arguments, which are fsla's own:
-the `routing` (a `fsla.Routing`: topology, activations, write gain, projection bias) as the JSON of fsla's objects
+the `routing` (a `fsla.Routing`: topology, write term, read terms with their gains, projection bias) as the JSON of fsla's objects
 (`fla.layers.fsla.encode`), `d_v` and `num_heads`."""
 import copy
 
