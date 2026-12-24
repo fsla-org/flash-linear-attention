@@ -17,7 +17,7 @@ This file adds exactly what FLA's mixer contract needs and nothing that computes
    and ``layer_idx`` -- and no decay;
 2. FLA's call convention: ``forward(hidden_states, attention_mask, past_key_values,
    use_cache, ...)`` returning ``(o, None, past_key_values)``, the layer's continuation
-   carried in the cache's ``recurrent_state``;
+   carried in the cache's ``recurrent_state``. FSLA requires unmasked input.
 3. FLA's state accounting: ``get_stats`` / ``state_size``, read off the wrapped layer.
 
 What ``fsla`` refuses, this refuses, by passing the call through: a configuration outside
@@ -143,13 +143,15 @@ class FSLA(nn.Module):
     ) -> tuple[torch.Tensor, None, Cache | None]:
         if output_attentions:
             raise NotImplementedError("FSLA has no attention matrix to return")
+        if attention_mask is not None:
+            raise NotImplementedError("FSLA requires unmasked input. Omit attention_mask.")
         cached = get_layer_cache(self, past_key_values)
         if cached is not None and cached["recurrent_state"] is not None:
             continuation = fsla.LayerContinuation(state=cached["recurrent_state"])
         else:
             continuation = (fsla.LayerContinuation(state=self.layer.new_state(hidden_states.shape[0], hidden_states.device))
                             if use_cache else None)
-        o, continuation = self.layer(hidden_states, attention_mask, continuation, **kwargs)
+        o, continuation = self.layer(hidden_states, continuation=continuation, **kwargs)
         if use_cache:
             update_layer_cache(self, past_key_values, recurrent_state=continuation.state,
                                offset=hidden_states.shape[1])
