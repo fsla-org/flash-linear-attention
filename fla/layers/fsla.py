@@ -18,7 +18,7 @@ This file adds exactly what FLA's mixer contract needs and nothing that computes
 2. FLA's call convention: ``forward(hidden_states, attention_mask, past_key_values,
    use_cache, ...)`` returning ``(o, None, past_key_values)``, the layer's continuation
    carried in the cache's ``recurrent_state``. FSLA requires unmasked input.
-3. FLA's state accounting: ``get_stats`` / ``state_size``, read off the wrapped layer.
+3. FLA's logical state counts from the routing and per-head value width.
 
 What ``fsla`` refuses, this refuses, by passing the call through: a configuration outside
 the built envelope, training before the native backward, prefill while the kernel is
@@ -130,7 +130,7 @@ class FSLA(nn.Module):
 
     @property
     def topology(self):
-        return self.layer.topology
+        return self.routing.topology
 
     def forward(
         self,
@@ -158,10 +158,16 @@ class FSLA(nn.Module):
         return o, None, past_key_values
 
     def get_stats(self) -> dict:
-        return self.layer.get_stats()
+        """Report logical state capacity per sequence, excluding storage padding."""
+        return {
+            "d_v": self.d_v,
+            "n_heads": self.num_heads,
+            "num_chunks": self.topology.N,
+            "state_floats": self.state_size(),
+        }
 
     def state_size(self, sequence_length: int | None = None, **kwargs) -> int:
-        return self.layer.state_size(sequence_length)
+        return self.num_heads * self.topology.N * (self.d_v + 1)
 
 
 __all__ = ["DEFAULT_ROUTING", "FSLA", "decode", "encode"]

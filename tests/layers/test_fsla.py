@@ -36,7 +36,9 @@ def test_the_wrapper_holds_exactly_fslas_layer_built_from_the_same_objects():
     assert type(wrapped.layer) is fsla.FSLA and wrapped.routing == ROUTING
     assert sorted(params) == sorted(expected)
     assert all(torch.equal(params[name], expected[name]) for name in params)
-    assert wrapped.get_stats() == reference.get_stats()
+    assert wrapped.topology == ROUTING.topology
+    assert wrapped.get_stats() == {"d_v": 64, "n_heads": 2, "num_chunks": 64, "state_floats": 2 * 64 * 65}
+    assert wrapped.state_size(sequence_length=4096) == 2 * 64 * 65
 
 
 @pytest.mark.parametrize("routing", [
