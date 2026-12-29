@@ -31,7 +31,7 @@ def _built(routing):
 def test_the_wrapper_holds_exactly_fslas_layer_built_from_the_same_objects():
     wrapped, params = _built(ROUTING)
     torch.manual_seed(0)
-    reference = fsla.FSLA(ROUTING, hidden_size=128, num_heads=2, d_v=64, layer_idx=0)
+    reference = fsla.FSLA(ROUTING, hidden_size=128, num_heads=2, d_v=64)
     expected = dict(reference.named_parameters())
     assert type(wrapped.layer) is fsla.FSLA and wrapped.routing == ROUTING
     assert sorted(params) == sorted(expected)
@@ -71,10 +71,10 @@ def test_objects_and_their_json_build_the_same_layer():
     assert all(torch.equal(from_objects[name], from_json[name]) for name in from_objects)
 
 
-def test_the_layer_takes_no_decay():
-    with pytest.raises(TypeError, match="decay"):
-        FSLA(hidden_size=128, num_heads=2, routing=ROUTING, decay={"type": "LearnedDecay"})
-    assert FSLA(hidden_size=128, num_heads=2, routing=ROUTING).layer.decay is None
+def test_the_wrapper_refuses_masked_input():
+    layer = FSLA(hidden_size=128, num_heads=2, routing=ROUTING)
+    with pytest.raises(NotImplementedError, match="attention_mask"):
+        layer(torch.randn(1, 4, 128, dtype=torch.bfloat16), attention_mask=torch.ones(1, 4))
 
 
 def test_a_name_fsla_does_not_export_is_refused():
