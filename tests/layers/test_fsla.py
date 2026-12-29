@@ -18,7 +18,7 @@ from fla.layers import fsla as fsla_layer  # noqa: E402
 from fla.layers.fsla import DEFAULT_ROUTING, FSLA, decode, encode  # noqa: E402
 
 Term = fsla.RoutingTerm
-ROUTING = fsla.Routing(topology=(8, 8), write=Term((fsla.entmax(1.5), fsla.softmax())),
+ROUTING = fsla.Routing(widths=(8, 8), write=Term((fsla.entmax(1.5), fsla.softmax())),
                        read=(Term((fsla.softmax(), fsla.tied())),), bias=True)
 
 
@@ -40,10 +40,10 @@ def test_the_wrapper_holds_exactly_fslas_layer_built_from_the_same_objects():
 
 @pytest.mark.parametrize("routing", [
     ROUTING,
-    fsla.Routing(topology=(16,), write=Term((fsla.softmax(),)), read=(Term((fsla.softmax(),)),)),
-    fsla.Routing(topology=(4, 16), write=Term((fsla.entmax(2.0), fsla.entmax(1.5)), gain=False),
+    fsla.Routing(widths=(16,), write=Term((fsla.softmax(),)), read=(Term((fsla.softmax(),)),)),
+    fsla.Routing(widths=(4, 16), write=Term((fsla.entmax(2.0), fsla.entmax(1.5)), gain=False),
                  read=(Term((fsla.tied(), fsla.softmax()), gain=True),)),
-    fsla.Routing(topology=(8, 8), write=Term((fsla.softmax(), fsla.entmax(1.5)), gain=True),
+    fsla.Routing(widths=(8, 8), write=Term((fsla.softmax(), fsla.entmax(1.5)), gain=True),
                  read=(Term((fsla.tied(), fsla.entmax(1.5))), Term((fsla.softmax(), fsla.softmax()), gain=False),
                        Term((fsla.entmax(2.0), fsla.tied()), gain=True)), gain_bias_init=0.5),
 ])
@@ -56,12 +56,12 @@ def test_every_routing_survives_json_exactly(routing):
 
 def test_a_routing_is_written_as_its_declaration():
     assert encode(ROUTING) == {
-        "type": "Routing", "topology": [8, 8],
+        "type": "Routing", "widths": [8, 8],
         "write": {"type": "RoutingTerm", "levels": [{"type": "EntmaxActivation", "alpha": 1.5},
                                                     {"type": "SoftmaxActivation"}], "gain": True},
         "read": [{"type": "RoutingTerm", "levels": [{"type": "SoftmaxActivation"}, {"type": "tied"}], "gain": True}],
         "gain_bias_init": None, "bias": True}
-    assert decode(DEFAULT_ROUTING) == fsla.Routing(topology=(16,), write=Term((fsla.softmax(),)),
+    assert decode(DEFAULT_ROUTING) == fsla.Routing(widths=(16,), write=Term((fsla.softmax(),)),
                                                    read=(Term((fsla.softmax(),)),))
 
 
@@ -84,7 +84,7 @@ def test_a_name_fsla_does_not_export_is_refused():
 
 def test_what_fsla_refuses_it_refuses_with_fslas_own_error():
     with pytest.raises(ValueError, match="depth"):
-        decode({"type": "Routing", "topology": [8], "write": {"type": "RoutingTerm", "levels": [{"type": "SoftmaxActivation"}]},
+        decode({"type": "Routing", "widths": [8], "write": {"type": "RoutingTerm", "levels": [{"type": "SoftmaxActivation"}]},
                 "read": [{"type": "RoutingTerm", "levels": [{"type": "SoftmaxActivation"}, {"type": "SoftmaxActivation"}]}]})
 
 

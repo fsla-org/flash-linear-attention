@@ -10,7 +10,7 @@
 ``fsla`` owns the model -- the route producer, the recurrence, the op and its envelope.
 This file adds exactly what FLA's mixer contract needs and nothing that computes FSLA:
 
-1. construction from ``fsla``'s own declaration: the routing is a ``fsla.Routing`` (its topology, its write term and
+1. construction from ``fsla``'s own declaration: the routing is a ``fsla.Routing`` (its widths, its write term and
    read terms -- each a product of activations with its own gain -- and projection bias), also accepted as its JSON
    (:func:`encode` / :func:`decode`: the ``fsla`` name and its own constructor arguments), so an HF config carries
    exactly ``fsla``'s vocabulary and nothing translates it. The adapter keeps ``layer_idx`` for FLA cache lookup.
@@ -54,15 +54,10 @@ def _require_fsla() -> None:
 def encode(value: Any) -> Any:
     """A ``fsla`` routing value as JSON: ``{"type": <its fsla name>, **its constructor arguments}``, recursively.
 
-    A ``fsla.Routing`` is written as its declaration -- ``topology`` (the widths), ``write`` (a ``RoutingTerm``), ``read``
-    (its ``RoutingTerm`` list), ``gain_bias_init`` and ``bias`` -- since its topology is derived from them, not a field
-    to write back. A ``RoutingTerm`` is its ``levels`` and its resolved ``gain`` (``True`` or ``False``, never ``None``),
-    so decoding it is exact. The tied marker is written as its constructor, ``{"type": "tied"}``. Plain values pass
+    Dataclass fields describe the complete declaration, including routing widths and each term's
+    resolved gain flag. The tied marker is written as its constructor, ``{"type": "tied"}``. Plain values pass
     through, and tuples and lists are JSON arrays.
     """
-    if fsla is not None and isinstance(value, fsla.Routing):
-        return {"type": "Routing", "topology": list(value.topology.widths), "write": encode(value.write),
-                "read": encode(value.read), "gain_bias_init": value.gain_bias_init, "bias": value.bias}
     if fsla is not None and isinstance(value, type(fsla.tied())):
         return {"type": "tied"}
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
@@ -89,7 +84,7 @@ def decode(blob: Any) -> Any:
 
 
 #: the default routing: one dense level of 16 digits, softmax on both sides
-DEFAULT_ROUTING = {"type": "Routing", "topology": [16],
+DEFAULT_ROUTING = {"type": "Routing", "widths": [16],
                    "write": {"type": "RoutingTerm", "levels": [{"type": "SoftmaxActivation"}]},
                    "read": [{"type": "RoutingTerm", "levels": [{"type": "SoftmaxActivation"}]}]}
 
@@ -100,7 +95,7 @@ class FSLA(nn.Module):
     Args:
         hidden_size: model width (``fsla.FSLA``'s ``hidden_size``).
         num_heads: the write heads (``fsla.FSLA``'s ``num_heads``); each is read by the routing's read heads.
-        routing: the declared routing, ``fsla.Routing(topology=..., write=fsla.RoutingTerm(...), read=(fsla.RoutingTerm(...), ...),
+        routing: the declared routing, ``fsla.Routing(widths=..., write=fsla.RoutingTerm(...), read=(fsla.RoutingTerm(...), ...),
             gain_bias_init=..., bias=...)``, or its JSON (:func:`encode`).
         d_v: per-head value width (``fsla.FSLA``'s ``d_v``).
         layer_idx: this layer's index in the cache.
