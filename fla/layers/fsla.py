@@ -13,8 +13,7 @@ This file adds exactly what FLA's mixer contract needs and nothing that computes
 1. construction from ``fsla``'s own declaration: the routing is a ``fsla.Routing`` (its topology, its write term and
    read terms -- each a product of activations with its own gain -- and projection bias), also accepted as its JSON
    (:func:`encode` / :func:`decode`: the ``fsla`` name and its own constructor arguments), so an HF config carries
-   exactly ``fsla``'s vocabulary and nothing translates it. The layer takes what ``fsla``'s v1 layer takes -- the routing, ``hidden_size``, ``num_heads``, ``d_v``
-   and ``layer_idx`` -- and no decay;
+   exactly ``fsla``'s vocabulary and nothing translates it. The adapter keeps ``layer_idx`` for FLA cache lookup.
 2. FLA's call convention: ``forward(hidden_states, attention_mask, past_key_values,
    use_cache, ...)`` returning ``(o, None, past_key_values)``, the layer's continuation
    carried in the cache's ``recurrent_state``. FSLA requires unmasked input.
@@ -117,7 +116,7 @@ class FSLA(nn.Module):
     ) -> None:
         super().__init__()
         _require_fsla()
-        self.layer = fsla.FSLA(decode(routing), hidden_size=hidden_size, num_heads=num_heads, d_v=d_v, layer_idx=layer_idx)
+        self.layer = fsla.FSLA(decode(routing), hidden_size=hidden_size, num_heads=num_heads, d_v=d_v)
         self.hidden_size = hidden_size
         self.num_heads = num_heads
         self.d_v = d_v
