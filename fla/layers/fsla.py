@@ -12,7 +12,7 @@ This file adds exactly what FLA's mixer contract needs and nothing that computes
 
 1. construction from ``fsla``'s own declaration: the routing is a ``fsla.Routing`` (its widths, its write term and
    read terms -- each a product of activations with its own gain -- and projection bias), also accepted as its JSON
-   (:func:`encode` / :func:`decode`: the ``fsla`` name and its own constructor arguments), so an HF config carries
+   (``fsla.Routing.to_dict()``: the ``fsla`` name and its own constructor arguments), so an HF config carries
    exactly ``fsla``'s vocabulary and nothing translates it. The adapter keeps ``layer_idx`` for FLA cache lookup.
 2. FLA's call convention: ``forward(hidden_states, attention_mask, past_key_values,
    use_cache, ...)`` returning ``(o, None, past_key_values)``, the layer's continuation
@@ -27,7 +27,6 @@ rebuilt. There is no second implementation to fall back on.
 
 from __future__ import annotations
 
-import dataclasses
 from typing import TYPE_CHECKING, Any
 
 import torch
@@ -51,38 +50,6 @@ def _require_fsla() -> None:
         raise ImportError("fla.layers.FSLA needs the `fsla` package (https://github.com/Blakexx/fsla)")
 
 
-def encode(value: Any) -> Any:
-    """A ``fsla`` routing value as JSON: ``{"type": <its fsla name>, **its constructor arguments}``, recursively.
-
-    Dataclass fields describe the complete declaration, including routing widths and each term's
-    resolved gain flag. The tied marker is written as its constructor, ``{"type": "tied"}``. Plain values pass
-    through, and tuples and lists are JSON arrays.
-    """
-    if fsla is not None and isinstance(value, type(fsla.tied())):
-        return {"type": "tied"}
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return {"type": type(value).__name__,
-                **{f.name: encode(getattr(value, f.name)) for f in dataclasses.fields(value) if f.init}}
-    if isinstance(value, (list, tuple)):
-        return [encode(item) for item in value]
-    return value
-
-
-def decode(blob: Any) -> Any:
-    """The ``fsla`` object a JSON blob names: the ``fsla`` export ``<type>`` called with its decoded arguments. A JSON
-    array is a tuple, as ``fsla``'s declarations take them; ``fsla`` objects and plain values pass through."""
-    if isinstance(blob, (list, tuple)):
-        return tuple(decode(item) for item in blob)
-    if not isinstance(blob, dict) or "type" not in blob:
-        return blob
-    _require_fsla()
-    name = blob["type"]
-    if name not in fsla.__all__:
-        raise ValueError(f"{name!r} is not a name the fsla package exports")
-    maker = getattr(fsla, name)
-    return maker(**{key: decode(value) for key, value in blob.items() if key != "type"})
-
-
 #: the default routing: one dense level of 16 digits, softmax on both sides
 DEFAULT_ROUTING = {"type": "Routing", "widths": [16],
                    "write": {"type": "RoutingTerm", "levels": [{"type": "SoftmaxActivation"}]},
@@ -96,7 +63,7 @@ class FSLA(nn.Module):
         hidden_size: model width (``fsla.FSLA``'s ``hidden_size``).
         num_heads: the write heads (``fsla.FSLA``'s ``num_heads``); each is read by the routing's read heads.
         routing: the declared routing, ``fsla.Routing(widths=..., write=fsla.RoutingTerm(...), read=(fsla.RoutingTerm(...), ...),
-            gain_bias_init=..., bias=...)``, or its JSON (:func:`encode`).
+            gain_bias_init=..., bias=...)``, or its JSON (``fsla.Routing.to_dict()``).
         d_v: per-head value width (``fsla.FSLA``'s ``d_v``).
         layer_idx: this layer's index in the cache.
     """
@@ -111,7 +78,9 @@ class FSLA(nn.Module):
     ) -> None:
         super().__init__()
         _require_fsla()
-        self.layer = fsla.FSLA(decode(routing), hidden_size=hidden_size, num_heads=num_heads, d_v=d_v)
+        if isinstance(routing, dict):
+            routing = fsla.Routing.from_dict(routing)
+        self.layer = fsla.FSLA(routing, hidden_size=hidden_size, num_heads=num_heads, d_v=d_v)
         self.hidden_size = hidden_size
         self.num_heads = num_heads
         self.d_v = d_v
@@ -147,4 +116,4 @@ class FSLA(nn.Module):
         return o, None, past_key_values
 
 
-__all__ = ["DEFAULT_ROUTING", "FSLA", "decode", "encode"]
+__all__ = ["DEFAULT_ROUTING", "FSLA"]

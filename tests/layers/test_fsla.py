@@ -15,7 +15,7 @@ import torch
 fsla = pytest.importorskip("fsla")
 
 from fla.layers import fsla as fsla_layer  # noqa: E402
-from fla.layers.fsla import DEFAULT_ROUTING, FSLA, decode, encode  # noqa: E402
+from fla.layers.fsla import DEFAULT_ROUTING, FSLA  # noqa: E402
 
 Term = fsla.RoutingTerm
 ROUTING = fsla.Routing(widths=(8, 8), write=Term((fsla.entmax(1.5), fsla.softmax())),
@@ -38,36 +38,14 @@ def test_the_wrapper_holds_exactly_fslas_layer_built_from_the_same_objects():
     assert all(torch.equal(params[name], expected[name]) for name in params)
 
 
-@pytest.mark.parametrize("routing", [
-    ROUTING,
-    fsla.Routing(widths=(16,), write=Term((fsla.softmax(),)), read=(Term((fsla.softmax(),)),)),
-    fsla.Routing(widths=(4, 16), write=Term((fsla.entmax(2.0), fsla.entmax(1.5)), gain=False),
-                 read=(Term((fsla.tied(), fsla.softmax()), gain=True),)),
-    fsla.Routing(widths=(8, 8), write=Term((fsla.softmax(), fsla.entmax(1.5)), gain=True),
-                 read=(Term((fsla.tied(), fsla.entmax(1.5))), Term((fsla.softmax(), fsla.softmax()), gain=False),
-                       Term((fsla.entmax(2.0), fsla.tied()), gain=True)), gain_bias_init=0.5),
-])
-def test_every_routing_survives_json_exactly(routing):
-    decoded = decode(json.loads(json.dumps(encode(routing))))
-    assert decoded == routing
-    assert [t.gain for t in (decoded.write, *decoded.read)] == [t.gain for t in (routing.write, *routing.read)]
-    assert encode(decoded) == encode(routing)
-
-
-def test_a_routing_is_written_as_its_declaration():
-    assert encode(ROUTING) == {
-        "type": "Routing", "widths": [8, 8],
-        "write": {"type": "RoutingTerm", "levels": [{"type": "EntmaxActivation", "alpha": 1.5},
-                                                    {"type": "SoftmaxActivation"}], "gain": True},
-        "read": [{"type": "RoutingTerm", "levels": [{"type": "SoftmaxActivation"}, {"type": "tied"}], "gain": True}],
-        "gain_bias_init": None, "bias": True}
-    assert decode(DEFAULT_ROUTING) == fsla.Routing(widths=(16,), write=Term((fsla.softmax(),)),
-                                                   read=(Term((fsla.softmax(),)),))
+def test_default_routing():
+    wrapper = FSLA(hidden_size=128, num_heads=2, d_v=64, layer_idx=0)
+    assert wrapper.routing == fsla.Routing(widths=(16,), write=Term((fsla.softmax(),)), read=(Term((fsla.softmax(),)),))
 
 
 def test_objects_and_their_json_build_the_same_layer():
     _, from_objects = _built(ROUTING)
-    _, from_json = _built(json.loads(json.dumps(encode(ROUTING))))
+    _, from_json = _built(json.loads(json.dumps(ROUTING.to_dict())))
     assert all(torch.equal(from_objects[name], from_json[name]) for name in from_objects)
 
 
@@ -77,15 +55,11 @@ def test_the_wrapper_refuses_masked_input():
         layer(torch.randn(1, 4, 128, dtype=torch.bfloat16), attention_mask=torch.ones(1, 4))
 
 
-def test_a_name_fsla_does_not_export_is_refused():
-    with pytest.raises(ValueError, match="fsla package exports"):
-        decode({"type": "os", "width": 8})
-
-
-def test_what_fsla_refuses_it_refuses_with_fslas_own_error():
+def test_invalid_declaration_refused_by_the_wrapper():
+    declaration = ROUTING.to_dict()
+    declaration["read"][0]["levels"].pop()
     with pytest.raises(ValueError, match="depth"):
-        decode({"type": "Routing", "widths": [8], "write": {"type": "RoutingTerm", "levels": [{"type": "SoftmaxActivation"}]},
-                "read": [{"type": "RoutingTerm", "levels": [{"type": "SoftmaxActivation"}, {"type": "SoftmaxActivation"}]}]})
+        _built(declaration)
 
 
 def test_what_fsla_refuses_the_wrapper_refuses_with_fslas_own_error():

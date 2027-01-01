@@ -10,14 +10,13 @@ import pytest
 
 fsla = pytest.importorskip("fsla")
 
-from fla.layers.fsla import encode  # noqa: E402
 from fla.models import FSLAConfig, FSLAForCausalLM  # noqa: E402
 
 
 def test_the_hf_model_is_built_from_the_config_and_the_config_round_trips():
     routing = fsla.Routing(widths=(8, 8), write=fsla.RoutingTerm((fsla.softmax(), fsla.entmax(1.5))),
                            read=(fsla.RoutingTerm((fsla.softmax(), fsla.tied())),))
-    config = FSLAConfig(routing=encode(routing), d_v=64, num_heads=2, hidden_size=128, num_hidden_layers=2,
+    config = FSLAConfig(routing=routing.to_dict(), d_v=64, num_heads=2, hidden_size=128, num_hidden_layers=2,
                         vocab_size=100, fuse_cross_entropy=False, fuse_norm=False, fuse_swiglu=False)
     model = FSLAForCausalLM(config)
     assert [type(block.attn.layer) for block in model.model.layers] == [fsla.FSLA, fsla.FSLA]
@@ -30,7 +29,7 @@ def test_the_model_saves_and_loads_through_the_auto_classes(tmp_path):
 
     routing = fsla.Routing(widths=(8,), write=fsla.RoutingTerm((fsla.entmax(1.5),)),
                            read=(fsla.RoutingTerm((fsla.tied(),)),))
-    config = FSLAConfig(routing=encode(routing), d_v=64, num_heads=2, hidden_size=128, num_hidden_layers=1,
+    config = FSLAConfig(routing=routing.to_dict(), d_v=64, num_heads=2, hidden_size=128, num_hidden_layers=1,
                         vocab_size=100, fuse_cross_entropy=False, fuse_norm=False, fuse_swiglu=False)
     model = FSLAForCausalLM(config)
     model.save_pretrained(tmp_path)
